@@ -652,9 +652,8 @@ public class ChineseCalendar extends Calendar {
     private static final int CYCLE_EPOCH = -2636; // Gregorian year
 
     /**
-     * The time zone used for performing astronomical computations.
-     * Some sources use a different historically accurate
-     * offset of GMT+7:45:40 for years before 1929; we do not do this.
+     * The time zone used for performing astronomical computations, except from 1914 to 1928, see
+     * {@link #astronomicalOffset}.
      */
     private static final TimeZone CHINA_ZONE = new SimpleTimeZone(8 * ONE_HOUR, "CHINA_ZONE").freeze();
 
@@ -664,6 +663,151 @@ public class ChineseCalendar extends Calendar {
      * >= 1 and < CalendarAstronomer.SYNODIC_MONTH.
      */
     private static final int SYNODIC_GAP = 25;
+
+    private static final double RADIANS = Math.PI / 180;
+
+    /**
+     * The days on which the formulas below are used, about the years 1648 to 2996. Before 1645 the
+     * calendar followed other rules, and much later nobody knows how the earth will turn.
+     * CalendarAstronomer is used for all other days. It gives the same months around both limits, so
+     * that nothing is lost or doubled there.
+     */
+    private static final int FIRST_ACCURATE_DAY = -117608;
+    private static final int LAST_ACCURATE_DAY = 375104;
+
+    /**
+     * From 1914 to 1928 the calendar was made for the mean solar time of Beijing, GMT+7:45:40. The days
+     * are counted from January 1, 1970.
+     */
+    private static final int FIRST_BEIJING_DAY = -20454; // 1914-01-01
+    private static final int FIRST_STANDARD_DAY = -14975; // 1929-01-01
+    private static final int BEIJING_OFFSET = (7 * 60 + 45) * 60 * 1000 + 40 * 1000;
+
+    /**
+     * Periodic terms of the new moon: amount in 0.00001 days, and the multiples of the mean anomalies
+     * of the sun and of the moon and of the argument of latitude of the moon.
+     * Jean Meeus, Astronomical Algorithms, 2nd edition, chapter 49.
+     */
+    private static final double[][] NEW_MOON_TERMS = {
+        {-40720, 0, 1, 0}, {17241, 1, 0, 0}, {1608, 0, 2, 0}, {1039, 0, 0, 2}, {739, -1, 1, 0},
+        {-514, 1, 1, 0}, {208, 2, 0, 0}, {-111, 0, 1, -2}, {-57, 0, 1, 2}, {56, 1, 2, 0},
+        {-42, 0, 3, 0}, {42, 1, 0, 2}, {38, 1, 0, -2}, {-24, -1, 2, 0}, {-7, 2, 1, 0},
+        {4, 0, 2, -2}, {4, 3, 0, 0}, {3, 1, 1, -2}, {3, 0, 2, 2}, {-3, 1, 1, 2},
+        {3, -1, 1, 2}, {-2, -1, 1, -2}, {-2, 1, 3, 0}, {2, 0, 4, 0}
+    };
+
+    /**
+     * Additional terms, mostly from the planets: amount in 0.000001 days, angle and its rate per month.
+     */
+    private static final double[][] NEW_MOON_PLANET_TERMS = {
+        {325, 299.77, 0.107408}, {165, 251.88, 0.016321}, {164, 251.83, 26.651886},
+        {126, 349.42, 36.412478}, {110, 84.66, 18.206239}, {62, 141.74, 53.303771},
+        {60, 207.14, 2.453732}, {56, 154.84, 7.30686}, {47, 34.52, 27.261239},
+        {42, 207.19, 0.121824}, {40, 291.34, 1.844379}, {37, 161.72, 24.198154},
+        {35, 239.56, 25.513099}, {23, 331.55, 3.592518}
+    };
+
+    /**
+     * Periodic terms of the longitude of the sun: amount in 0.0000001 radians, angle and its rate per
+     * century in degrees. Pierre Bretagnon and Jean-Louis Simon, Planetary Programs and Tables from
+     * -4000 to +2800, 1986.
+     */
+    private static final double[][] SUN_TERMS = {
+        {403406, 270.54861, 0.9287892}, {195207, 340.19128, 35999.1376958}, {119433, 63.91854, 35999.4089666},
+        {112392, 331.2622, 35998.7287385}, {3891, 317.843, 71998.20261}, {2819, 86.631, 71998.4403},
+        {1721, 240.052, 36000.35726}, {660, 310.26, 71997.4812}, {350, 247.23, 32964.4678},
+        {334, 260.87, -19.441}, {314, 297.82, 445267.1117}, {268, 343.14, 45036.884},
+        {242, 166.79, 3.1008}, {234, 81.53, 22518.4434}, {158, 3.5, -19.9739},
+        {132, 132.75, 65928.9345}, {129, 182.95, 9038.0293}, {114, 162.03, 3034.7684},
+        {99, 29.8, 33718.148}, {93, 266.4, 3034.448}, {86, 249.2, -2280.773},
+        {78, 157.6, 29929.992}, {72, 257.8, 31556.493}, {68, 185.1, 149.588},
+        {64, 69.9, 9037.75}, {46, 8.0, 107997.405}, {38, 197.1, -4444.176},
+        {37, 250.4, 151.771}, {32, 65.3, 67555.316}, {29, 162.7, 31556.08},
+        {28, 341.5, -4561.54}, {27, 291.6, 107996.706}, {27, 98.5, 1221.655},
+        {25, 146.7, 62894.167}, {24, 110.0, 31437.369}, {21, 5.2, 14578.298},
+        {21, 342.6, -31931.757}, {20, 230.9, 34777.243}, {18, 256.1, 1221.999},
+        {17, 45.3, 62894.511}, {14, 242.9, -4442.039}, {13, 115.2, 107997.909},
+        {13, 151.8, 119.066}, {13, 285.3, 16859.071}, {12, 53.3, -4.578},
+        {10, 126.6, 26895.292}, {10, 205.7, -39.127}, {10, 85.9, 12297.536},
+        {10, 146.1, 90073.778}
+    };
+
+    /**
+     * Return the difference between the uniform time of astronomy and the time of our clocks, which
+     * follow the earth, in days. The long-term parabola of Morrison and Stephenson is within a
+     * minute of what was measured since 1900.
+     * @param t centuries since 2000
+     */
+    private static double clockDifference(double t) {
+        return (32 * (t + 1.8) * (t + 1.8) - 20) / 86400;
+    }
+
+    /**
+     * Return the time of a new moon, in days after January 1, 1970 0:00 GMT. It is off by some
+     * seconds, and by the error of clockDifference.
+     * @param k number of the new moon, 0 is the first one of 2000
+     */
+    private static double newMoonTime(int k) {
+        final double t = k / 1236.85;
+        final double e = 1 - 0.002516 * t - 0.0000074 * t * t;
+        final double sun = 2.5534 + 29.10535670 * k - 0.0000014 * t * t;
+        final double moon = 201.5643 + 385.81693528 * k + (0.0107582 + 0.00001238 * t) * t * t;
+        final double latitude = 160.7108 + 390.67050284 * k - (0.0016118 + 0.00000227 * t) * t * t;
+        final double node = 124.7746 - 1.56375588 * k + 0.0020672 * t * t;
+        double terms = -17 * Math.sin(node * RADIANS);
+        for (double[] term : NEW_MOON_TERMS) {
+            // The orbit of the earth becomes rounder.
+            double amount = term[0];
+            for (int i = 0; i < Math.abs(term[1]); i++) {
+                amount *= e;
+            }
+            terms += amount * Math.sin((term[1] * sun + term[2] * moon + term[3] * latitude) * RADIANS);
+        }
+        for (double[] term : NEW_MOON_PLANET_TERMS) {
+            terms += term[0] / 10 * Math.sin((term[1] + term[2] * k) * RADIANS);
+        }
+        return 10962.59766 + 29.530588861 * k + (0.00015437 - 0.00000015 * t) * t * t + terms / 100000
+                - clockDifference(t);
+    }
+
+    /**
+     * Return the apparent longitude of the sun in degrees. It moves by one degree a day, and is off by
+     * as much as it moves in a minute.
+     * @param days days after January 1, 1970 0:00 GMT
+     */
+    private static double sunLongitude(double days) {
+        double t = (days - 10957.5) / 36525;
+        t += clockDifference(t) / 36525;
+        double terms = 0;
+        for (double[] term : SUN_TERMS) {
+            terms += term[0] * Math.sin((term[1] + term[2] * t) * RADIANS);
+        }
+        final double aberration = 0.0000974 * Math.cos((177.63 + 35999.01848 * t) * RADIANS) - 0.005575;
+        final double nutation = -0.004778 * Math.sin((124.90 - 1934.134 * t) * RADIANS)
+                - 0.0003667 * Math.sin((201.11 + 72001.5377 * t) * RADIANS);
+        final double longitude = 282.7771834 + 36000.76953744 * t + terms / 10000000 / RADIANS + aberration + nutation;
+        return longitude - Math.floor(longitude / 360) * 360;
+    }
+
+    /**
+     * Whether to use the formulas above. Other calendars, such as DangiCalendar, have their own time
+     * zone and keep to CalendarAstronomer.
+     * @param days days after January 1, 1970 0:00 in the astronomical base zone
+     */
+    private boolean isAccurate(int days) {
+        return zoneAstro == CHINA_ZONE && days >= FIRST_ACCURATE_DAY && days <= LAST_ACCURATE_DAY;
+    }
+
+    /**
+     * Return the offset from GMT of the astronomical base zone.
+     * @param millis milliseconds after January 1, 1970 0:00, no matter in which of the two zones
+     */
+    private int astronomicalOffset(long millis) {
+        if (zoneAstro == CHINA_ZONE && millis >= FIRST_BEIJING_DAY * ONE_DAY && millis < FIRST_STANDARD_DAY * ONE_DAY) {
+            return BEIJING_OFFSET;
+        }
+        return zoneAstro.getOffset(millis);
+    }
 
     /**
      * Convert local days to UTC epoch milliseconds.
@@ -679,7 +823,7 @@ public class ChineseCalendar extends Calendar {
      */
     private final long daysToMillis(int days) {
         long millis = days * ONE_DAY;
-        return millis - zoneAstro.getOffset(millis);
+        return millis - astronomicalOffset(millis);
     }
 
     /**
@@ -688,7 +832,7 @@ public class ChineseCalendar extends Calendar {
      * @return days days after January 1, 1970 0:00 in the astronomical base zone
      */
     private final int millisToDays(long millis) {
-        return (int) floorDivide(millis + zoneAstro.getOffset(millis), ONE_DAY);
+        return (int) floorDivide(millis + astronomicalOffset(millis), ONE_DAY);
     }
 
     //------------------------------------------------------------------
@@ -707,13 +851,20 @@ public class ChineseCalendar extends Calendar {
 
         long cacheValue = winterSolsticeCache.get(gyear);
 
-        if (cacheValue == CalendarCache.EMPTY) {
+        int december = computeGregorianMonthStart(gyear, DECEMBER) + 1 - EPOCH_JULIAN_DAY;
+        if (cacheValue == CalendarCache.EMPTY && isAccurate(december)) {
+            double time = december + 20;
+            for (int i = 0; i < 5; i++) { // Each step is some hundred times closer.
+                time += (270 - sunLongitude(time)) * 365.2422 / 360;
+            }
+            cacheValue = millisToDays((long) Math.floor(time * ONE_DAY));
+            winterSolsticeCache.put(gyear, cacheValue);
+        } else if (cacheValue == CalendarCache.EMPTY) {
             // In books December 15 is used, but it fails for some years
             // using our algorithms, e.g.: 1298 1391 1492 1553 1560.  That
             // is, winterSolstice(1298) starts search at Dec 14 08:00:00
             // PST 1298 with a final result of Dec 14 10:31:59 PST 1299.
-            long ms = daysToMillis(computeGregorianMonthStart(gyear, DECEMBER) +
-                                   1 - EPOCH_JULIAN_DAY);
+            long ms = daysToMillis(december);
 
             // Winter solstice is 270 degrees solar longitude aka Dongzhi
             long solarLong = (new CalendarAstronomer(ms)).getSunTime(CalendarAstronomer.WINTER_SOLSTICE,
@@ -734,9 +885,28 @@ public class ChineseCalendar extends Calendar {
      * new moon after or before <code>days</code>
      */
     private int newMoonNear(int days, boolean after) {
+        if (isAccurate(days)) {
+            // Start with a new moon that is surely before this day.
+            int k = (int) Math.floor((days - 10962.6) / CalendarAstronomer.SYNODIC_MONTH) - 1;
+            int moon = newMoonDay(k);
+            while (true) {
+                int next = newMoonDay(++k);
+                if (next >= days) {
+                    return after ? next : moon;
+                }
+                moon = next;
+            }
+        }
         long newMoon = (new CalendarAstronomer(daysToMillis(days))).getMoonTime(CalendarAstronomer.NEW_MOON, after);
 
         return millisToDays(newMoon);
+    }
+
+    /**
+     * Return the day of a new moon in the astronomical base zone, see {@link #newMoonTime}.
+     */
+    private int newMoonDay(int k) {
+        return millisToDays((long) Math.floor(newMoonTime(k) * ONE_DAY));
     }
 
     /**
@@ -758,7 +928,12 @@ public class ChineseCalendar extends Calendar {
      */
     private int majorSolarTerm(int days) {
         // Compute (floor(solarLongitude / (pi/6)) + 2) % 12
-        int term = ((int) Math.floor(6 * (new CalendarAstronomer(daysToMillis(days))).getSunLongitude() / Math.PI) + 2) % 12;
+        int term;
+        if (isAccurate(days)) {
+            term = ((int) Math.floor(sunLongitude((double) daysToMillis(days) / ONE_DAY) / 30) + 2) % 12;
+        } else {
+            term = ((int) Math.floor(6 * (new CalendarAstronomer(daysToMillis(days))).getSunLongitude() / Math.PI) + 2) % 12;
+        }
         if (term < 1) {
             term += 12;
         }

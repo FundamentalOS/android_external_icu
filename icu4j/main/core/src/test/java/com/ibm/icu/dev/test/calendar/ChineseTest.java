@@ -750,4 +750,64 @@ public class ChineseTest extends CalendarTestFmwk {
             errln("Lunar [MM/dd/y(G) HH:mm:ss] " + dateFormat.format(chineseCalendar2));
         }
     }
+
+    // The Chinese years from 1901 to 2099 in the tables of the Hong Kong Observatory. Bit n is set if
+    // the month n of the year, leap months included, has 30 days; the leap month comes after the
+    // month in the bits from 16 on. The new moon of 2057-09-28 is only seconds before midnight.
+    private static final int[] YEARS = {
+        0x752, 0xea5, 0x5164a, 0x64b, 0xa9b, 0x41556, 0x56a, 0xb59, 0x21752, 0x752,
+        0x61b25, 0xb25, 0xa4b, 0x514ab, 0x2ad, 0x56b, 0x20b69, 0xda9, 0x71d92, 0xe92,
+        0xd25, 0x51a4d, 0xa56, 0x2b6, 0x415b5, 0x6d4, 0xea9, 0x21e92, 0xe92, 0x60d26,
+        0x52b, 0xa57, 0x512b6, 0xb5a, 0x6d4, 0x30ec9, 0x749, 0x71693, 0xa93, 0x52b,
+        0x60a5b, 0xaad, 0x56a, 0x41b55, 0xba4, 0xb49, 0x21a93, 0xa95, 0x7152d, 0x536,
+        0xaad, 0x515aa, 0x5b2, 0xda5, 0x31d4a, 0xd4a, 0x80a95, 0xa97, 0x556, 0x60ab5,
+        0xad5, 0x6d2, 0x40ea5, 0xea5, 0x64a, 0x30c97, 0xa9b, 0x7155a, 0x56a, 0xb69,
+        0x51752, 0xb52, 0xb25, 0x4164b, 0xa4b, 0x814ab, 0x2ad, 0x56d, 0x60b69, 0xda9,
+        0xd92, 0x41d25, 0xd25, 0xa1a4d, 0xa56, 0x2b6, 0x605b5, 0x6d5, 0xea9, 0x51e92,
+        0xe92, 0xd26, 0x30a56, 0xa57, 0x814d6, 0x35a, 0x6d5, 0x516c9, 0x749, 0x693,
+        0x4152b, 0x52b, 0xa5b, 0x2155a, 0x56a, 0x71b55, 0xba4, 0xb49, 0x51a93, 0xa95,
+        0x52d, 0x40aad, 0xab5, 0x915aa, 0x5d2, 0xda5, 0x61d4a, 0xd4a, 0xc95, 0x4152e,
+        0x556, 0xab5, 0x215b2, 0x6d2, 0x60ea5, 0x725, 0x64b, 0x50c97, 0xcab, 0x55a,
+        0x30ad6, 0xb69, 0xb1752, 0xb52, 0xb25, 0x61a4b, 0xa4b, 0x4ab, 0x5055b, 0x5ad,
+        0xb6a, 0x21b52, 0xd92, 0x71d25, 0xd25, 0xa55, 0x514ad, 0x4b6, 0x5b5, 0x30daa,
+        0xec9, 0x81e92, 0xe92, 0xd26, 0x60a56, 0xa57, 0x556, 0x406d5, 0x755, 0x749,
+        0x30e93, 0x693, 0x7152b, 0x52b, 0xa5b, 0x5155a, 0x56a, 0xb65, 0x4174a, 0xb4a,
+        0x81a95, 0xa95, 0x52d, 0x60aad, 0xab5, 0x5aa, 0x40ba5, 0xda5, 0xd4a, 0x31c95,
+        0xc96, 0x7194e, 0x556, 0xab5, 0x515b2, 0x6d2, 0xea5, 0x40e4a, 0x68b, 0x80c97,
+        0x4ab, 0x55b, 0x60ad6, 0xb6a, 0x752, 0x41725, 0xb45, 0xa8b, 0x2149b
+    };
+
+    /**
+     * Compare every month with the published tables, in both directions.
+     */
+    @Test
+    public void TestMonthsFrom1901To2099() {
+        final long day = 24 * 60 * 60 * 1000L;
+        ChineseCalendar cal = new ChineseCalendar(TimeZone.getTimeZone("GMT+8"), ULocale.CHINA);
+        long noon = -25153 * day + 4 * 60 * 60 * 1000L; // 1901-02-19
+        for (int i = 0; i < YEARS.length; i++) {
+            int leapMonth = YEARS[i] >> 16;
+            for (int n = 0; n < (leapMonth > 0 ? 13 : 12); n++) {
+                int isLeap = leapMonth > 0 && n == leapMonth ? 1 : 0;
+                int month = leapMonth > 0 && n >= leapMonth ? n - 1 : n;
+                int length = 29 + (YEARS[i] >> n & 1);
+                String name = "year " + (1901 + i) + " month " + (month + 1) + (isLeap == 1 ? " (leap)" : "") + ": ";
+                for (int date = 1; date <= length; date += length - 1) {
+                    cal.setTimeInMillis(noon + (date - 1) * day);
+                    assertEquals(name + "month", month, cal.get(Calendar.MONTH));
+                    assertEquals(name + "leap month", isLeap, cal.get(Calendar.IS_LEAP_MONTH));
+                    assertEquals(name + "date", date, cal.get(Calendar.DATE));
+                    int year = cal.get(Calendar.EXTENDED_YEAR);
+                    cal.clear();
+                    cal.set(Calendar.EXTENDED_YEAR, year);
+                    cal.set(Calendar.MONTH, month);
+                    cal.set(Calendar.IS_LEAP_MONTH, isLeap);
+                    cal.set(Calendar.DATE, date);
+                    cal.set(Calendar.HOUR_OF_DAY, 12);
+                    assertEquals(name + "time", noon + (date - 1) * day, cal.getTimeInMillis());
+                }
+                noon += length * day;
+            }
+        }
+    }
 }

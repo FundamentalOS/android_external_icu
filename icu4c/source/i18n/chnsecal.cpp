@@ -17,6 +17,7 @@
 
 #include "chnsecal.h"
 
+#include <cmath>
 #include <cstdint>
 
 #if !UCONFIG_NO_FORMATTING
@@ -75,8 +76,7 @@ static const int32_t CYCLE_EPOCH = -2636; // Gregorian year
 
 /**
  * The offset from GMT in milliseconds at which we perform astronomical
- * computations.  Some sources use a different historically accurate
- * offset of GMT+7:45:40 for years before 1929; we do not do this.
+ * computations, except from 1914 to 1928, see isBeijingTime().
  */
 static const int32_t CHINA_OFFSET = 8 * kOneHour;
 
@@ -529,6 +529,155 @@ void ChineseCalendar::roll(EDateFields field, int32_t amount, UErrorCode& status
 //------------------------------------------------------------------
 
 namespace {
+constexpr double RADIANS = 3.14159265358979323846 / 180;
+
+/**
+ * The days on which the formulas below are used, about the years 1648 to 2996. Before 1645 the
+ * calendar followed other rules, and much later nobody knows how the earth will turn.
+ * CalendarAstronomer is used for all other days. It gives the same months around both limits, so
+ * that nothing is lost or doubled there.
+ */
+constexpr int32_t FIRST_ACCURATE_DAY = -117608;
+constexpr int32_t LAST_ACCURATE_DAY = 375104;
+
+/**
+ * From 1914 to 1928 the calendar was made for the mean solar time of Beijing, GMT+7:45:40. The days
+ * are counted from January 1, 1970.
+ */
+constexpr int32_t FIRST_BEIJING_DAY = -20454; // 1914-01-01
+constexpr int32_t FIRST_STANDARD_DAY = -14975; // 1929-01-01
+constexpr int32_t BEIJING_OFFSET = (7 * 60 + 45) * 60 * 1000 + 40 * 1000;
+
+/**
+ * Periodic terms of the new moon: amount in 0.00001 days, and the multiples of the mean anomalies
+ * of the sun and of the moon and of the argument of latitude of the moon.
+ * Jean Meeus, Astronomical Algorithms, 2nd edition, chapter 49.
+ */
+constexpr double NEW_MOON_TERMS[][4] = {
+    {-40720, 0, 1, 0}, {17241, 1, 0, 0}, {1608, 0, 2, 0}, {1039, 0, 0, 2}, {739, -1, 1, 0},
+    {-514, 1, 1, 0}, {208, 2, 0, 0}, {-111, 0, 1, -2}, {-57, 0, 1, 2}, {56, 1, 2, 0},
+    {-42, 0, 3, 0}, {42, 1, 0, 2}, {38, 1, 0, -2}, {-24, -1, 2, 0}, {-7, 2, 1, 0},
+    {4, 0, 2, -2}, {4, 3, 0, 0}, {3, 1, 1, -2}, {3, 0, 2, 2}, {-3, 1, 1, 2},
+    {3, -1, 1, 2}, {-2, -1, 1, -2}, {-2, 1, 3, 0}, {2, 0, 4, 0}
+};
+
+/**
+ * Additional terms, mostly from the planets: amount in 0.000001 days, angle and its rate per month.
+ */
+constexpr double NEW_MOON_PLANET_TERMS[][3] = {
+    {325, 299.77, 0.107408}, {165, 251.88, 0.016321}, {164, 251.83, 26.651886},
+    {126, 349.42, 36.412478}, {110, 84.66, 18.206239}, {62, 141.74, 53.303771},
+    {60, 207.14, 2.453732}, {56, 154.84, 7.30686}, {47, 34.52, 27.261239},
+    {42, 207.19, 0.121824}, {40, 291.34, 1.844379}, {37, 161.72, 24.198154},
+    {35, 239.56, 25.513099}, {23, 331.55, 3.592518}
+};
+
+/**
+ * Periodic terms of the longitude of the sun: amount in 0.0000001 radians, angle and its rate per
+ * century in degrees. Pierre Bretagnon and Jean-Louis Simon, Planetary Programs and Tables from
+ * -4000 to +2800, 1986.
+ */
+constexpr double SUN_TERMS[][3] = {
+    {403406, 270.54861, 0.9287892}, {195207, 340.19128, 35999.1376958}, {119433, 63.91854, 35999.4089666},
+    {112392, 331.2622, 35998.7287385}, {3891, 317.843, 71998.20261}, {2819, 86.631, 71998.4403},
+    {1721, 240.052, 36000.35726}, {660, 310.26, 71997.4812}, {350, 247.23, 32964.4678},
+    {334, 260.87, -19.441}, {314, 297.82, 445267.1117}, {268, 343.14, 45036.884},
+    {242, 166.79, 3.1008}, {234, 81.53, 22518.4434}, {158, 3.5, -19.9739},
+    {132, 132.75, 65928.9345}, {129, 182.95, 9038.0293}, {114, 162.03, 3034.7684},
+    {99, 29.8, 33718.148}, {93, 266.4, 3034.448}, {86, 249.2, -2280.773},
+    {78, 157.6, 29929.992}, {72, 257.8, 31556.493}, {68, 185.1, 149.588},
+    {64, 69.9, 9037.75}, {46, 8.0, 107997.405}, {38, 197.1, -4444.176},
+    {37, 250.4, 151.771}, {32, 65.3, 67555.316}, {29, 162.7, 31556.08},
+    {28, 341.5, -4561.54}, {27, 291.6, 107996.706}, {27, 98.5, 1221.655},
+    {25, 146.7, 62894.167}, {24, 110.0, 31437.369}, {21, 5.2, 14578.298},
+    {21, 342.6, -31931.757}, {20, 230.9, 34777.243}, {18, 256.1, 1221.999},
+    {17, 45.3, 62894.511}, {14, 242.9, -4442.039}, {13, 115.2, 107997.909},
+    {13, 151.8, 119.066}, {13, 285.3, 16859.071}, {12, 53.3, -4.578},
+    {10, 126.6, 26895.292}, {10, 205.7, -39.127}, {10, 85.9, 12297.536},
+    {10, 146.1, 90073.778}
+};
+
+/**
+ * Return the difference between the uniform time of astronomy and the time of our clocks, which
+ * follow the earth, in days. The long-term parabola of Morrison and Stephenson is within a
+ * minute of what was measured since 1900.
+ * @param t centuries since 2000
+ */
+double clockDifference(double t) {
+    return (32 * (t + 1.8) * (t + 1.8) - 20) / 86400;
+}
+
+/**
+ * Return the time of a new moon, in days after January 1, 1970 0:00 GMT. It is off by some
+ * seconds, and by the error of clockDifference.
+ * @param k number of the new moon, 0 is the first one of 2000
+ */
+double newMoonTime(int32_t k) {
+    const double t = k / 1236.85;
+    const double e = 1 - 0.002516 * t - 0.0000074 * t * t;
+    const double sun = 2.5534 + 29.10535670 * k - 0.0000014 * t * t;
+    const double moon = 201.5643 + 385.81693528 * k + (0.0107582 + 0.00001238 * t) * t * t;
+    const double latitude = 160.7108 + 390.67050284 * k - (0.0016118 + 0.00000227 * t) * t * t;
+    const double node = 124.7746 - 1.56375588 * k + 0.0020672 * t * t;
+    double terms = -17 * std::sin(node * RADIANS);
+    for (const auto& term : NEW_MOON_TERMS) {
+        // The orbit of the earth becomes rounder.
+        double amount = term[0];
+        for (int i = 0; i < uprv_fabs(term[1]); i++) {
+            amount *= e;
+        }
+        terms += amount * std::sin((term[1] * sun + term[2] * moon + term[3] * latitude) * RADIANS);
+    }
+    for (const auto& term : NEW_MOON_PLANET_TERMS) {
+        terms += term[0] / 10 * std::sin((term[1] + term[2] * k) * RADIANS);
+    }
+    return 10962.59766 + 29.530588861 * k + (0.00015437 - 0.00000015 * t) * t * t + terms / 100000
+            - clockDifference(t);
+}
+
+/**
+ * Return the apparent longitude of the sun in degrees. It moves by one degree a day, and is off by
+ * as much as it moves in a minute.
+ * @param days days after January 1, 1970 0:00 GMT
+ */
+double sunLongitude(double days) {
+    double t = (days - 10957.5) / 36525;
+    t += clockDifference(t) / 36525;
+    double terms = 0;
+    for (const auto& term : SUN_TERMS) {
+        terms += term[0] * std::sin((term[1] + term[2] * t) * RADIANS);
+    }
+    const double aberration = 0.0000974 * std::cos((177.63 + 35999.01848 * t) * RADIANS) - 0.005575;
+    const double nutation = -0.004778 * std::sin((124.90 - 1934.134 * t) * RADIANS)
+            - 0.0003667 * std::sin((201.11 + 72001.5377 * t) * RADIANS);
+    const double longitude = 282.7771834 + 36000.76953744 * t + terms / 10000000 / RADIANS + aberration + nutation;
+    return longitude - uprv_floor(longitude / 360) * 360;
+}
+
+/**
+ * Whether this is the zone of the Chinese calendar. Others, such as DangiCalendar, have their own
+ * and keep to CalendarAstronomer.
+ */
+bool isChinaZone(const TimeZone* timeZone) {
+    return timeZone == nullptr || timeZone == getAstronomerTimeZone();
+}
+
+/**
+ * Whether to use the formulas above.
+ * @param days days after January 1, 1970 0:00 in the astronomical base zone
+ */
+bool isAccurate(const TimeZone* timeZone, double days) {
+    return days >= FIRST_ACCURATE_DAY && days <= LAST_ACCURATE_DAY && isChinaZone(timeZone);
+}
+
+/**
+ * Whether BEIJING_OFFSET takes the place of the offset of the time zone.
+ * @param millis milliseconds after January 1, 1970 0:00, no matter in which of the two zones
+ */
+bool isBeijingTime(const TimeZone* timeZone, double millis) {
+    return millis >= FIRST_BEIJING_DAY * kOneDay && millis < FIRST_STANDARD_DAY * kOneDay && isChinaZone(timeZone);
+}
+
 /**
  * Convert local days to UTC epoch milliseconds.
  * This is not an accurate conversion in that getTimezoneOffset
@@ -547,6 +696,9 @@ double daysToMillis(const TimeZone* timeZone, double days, UErrorCode& status) {
         return 0;
     }
     double millis = days * kOneDay;
+    if (isBeijingTime(timeZone, millis)) {
+        return millis - BEIJING_OFFSET;
+    }
     if (timeZone != nullptr) {
         int32_t rawOffset, dstOffset;
         timeZone->getOffset(millis, false, rawOffset, dstOffset, status);
@@ -567,6 +719,9 @@ double daysToMillis(const TimeZone* timeZone, double days, UErrorCode& status) {
 double millisToDays(const TimeZone* timeZone, double millis, UErrorCode& status) {
     if (U_FAILURE(status)) {
         return 0;
+    }
+    if (isBeijingTime(timeZone, millis)) {
+        return ClockMath::floorDivide(millis + BEIJING_OFFSET, kOneDay);
     }
     if (timeZone != nullptr) {
         int32_t rawOffset, dstOffset;
@@ -610,16 +765,24 @@ int32_t winterSolstice(const icu::ChineseCalendar::Setting& setting,
         // using our algorithms, e.g.: 1298 1391 1492 1553 1560.  That
         // is, winterSolstice(1298) starts search at Dec 14 08:00:00
         // PST 1298 with a final result of Dec 14 10:31:59 PST 1299.
-        double ms = daysToMillis(timeZone, Grego::fieldsToDay(gyear, UCAL_DECEMBER, 1), status);
+        const double december = Grego::fieldsToDay(gyear, UCAL_DECEMBER, 1);
+        double ms = daysToMillis(timeZone, december, status);
         if (U_FAILURE(status)) {
             return 0;
         }
 
         // Winter solstice is 270 degrees solar longitude aka Dongzhi
-        double days = millisToDays(timeZone,
-                                   CalendarAstronomer(ms)
-                                       .getSunTime(CalendarAstronomer::WINTER_SOLSTICE(), true),
-                                   status);
+        double solstice;
+        if (isAccurate(timeZone, december)) {
+            solstice = december + 20;
+            for (int32_t i = 0; i < 5; i++) { // Each step is some hundred times closer.
+                solstice += (270 - sunLongitude(solstice)) * 365.2422 / 360;
+            }
+            solstice *= kOneDay;
+        } else {
+            solstice = CalendarAstronomer(ms).getSunTime(CalendarAstronomer::WINTER_SOLSTICE(), true);
+        }
+        double days = millisToDays(timeZone, solstice, status);
         if (U_FAILURE(status)) {
             return 0;
         }
@@ -637,6 +800,13 @@ int32_t winterSolstice(const icu::ChineseCalendar::Setting& setting,
 }
 
 /**
+ * Return the day of a new moon in the astronomical base zone, see newMoonTime().
+ */
+int32_t newMoonDay(const TimeZone* timeZone, int32_t k, UErrorCode& status) {
+    return static_cast<int32_t>(millisToDays(timeZone, newMoonTime(k) * kOneDay, status));
+}
+
+/**
  * Return the closest new moon to the given date, searching either
  * forward or backward in time.
  * @param timeZone time zone for the Astro calculation.
@@ -649,6 +819,19 @@ int32_t winterSolstice(const icu::ChineseCalendar::Setting& setting,
  */
 int32_t newMoonNear(const TimeZone* timeZone, double days, UBool after, UErrorCode& status) {
     if (U_FAILURE(status)) {
+        return 0;
+    }
+    if (isAccurate(timeZone, days)) {
+        // Start with a new moon that is surely before this day.
+        int32_t k = static_cast<int32_t>(uprv_floor((days - 10962.6) / CalendarAstronomer::SYNODIC_MONTH)) - 1;
+        int32_t moon = newMoonDay(timeZone, k, status);
+        while (U_SUCCESS(status)) {
+            const int32_t next = newMoonDay(timeZone, ++k, status);
+            if (next >= days) {
+                return after ? next : moon;
+            }
+            moon = next;
+        }
         return 0;
     }
     double ms = daysToMillis(timeZone, days, status);
@@ -690,8 +873,13 @@ int32_t majorSolarTerm(const TimeZone* timeZone, int32_t days, UErrorCode& statu
     if (U_FAILURE(status)) {
         return 0;
     }
-    int32_t term = ((static_cast<int32_t>(6 * CalendarAstronomer(ms)
+    int32_t term;
+    if (isAccurate(timeZone, days)) {
+        term = (static_cast<int32_t>(sunLongitude(ms / kOneDay) / 30) + 2) % 12;
+    } else {
+        term = ((static_cast<int32_t>(6 * CalendarAstronomer(ms)
                                 .getSunLongitude() / CalendarAstronomer::PI)) + 2 ) % 12;
+    }
     if (U_FAILURE(status)) {
         return 0;
     }

@@ -111,6 +111,7 @@ void IntlCalendarTest::runIndexedTest( int32_t index, UBool exec, const char* &n
     TESTCASE_AUTO(TestConsistencyJapanese);
     TESTCASE_AUTO(TestIslamicUmalquraCalendarSlow);
     TESTCASE_AUTO(TestJapaneseLargeEra);
+    TESTCASE_AUTO(TestChineseMonthsFrom1901To2099);
     TESTCASE_AUTO_END;
 }
 
@@ -1695,6 +1696,78 @@ void IntlCalendarTest::TestBug21046IslamicUmalqura() {
               " should be between 0 and 32 in Islamic calendar.");
     }
 }
+
+namespace {
+
+// The Chinese years from 1901 to 2099 in the tables of the Hong Kong Observatory. Bit n is set if
+// the month n of the year, leap months included, has 30 days; the leap month comes after the
+// month in the bits from 16 on. The new moon of 2057-09-28 is only seconds before midnight.
+// The first one begins on 1901-02-19.
+constexpr int32_t CHINESE_YEARS[] = {
+    0x752, 0xea5, 0x5164a, 0x64b, 0xa9b, 0x41556, 0x56a, 0xb59, 0x21752, 0x752,
+    0x61b25, 0xb25, 0xa4b, 0x514ab, 0x2ad, 0x56b, 0x20b69, 0xda9, 0x71d92, 0xe92,
+    0xd25, 0x51a4d, 0xa56, 0x2b6, 0x415b5, 0x6d4, 0xea9, 0x21e92, 0xe92, 0x60d26,
+    0x52b, 0xa57, 0x512b6, 0xb5a, 0x6d4, 0x30ec9, 0x749, 0x71693, 0xa93, 0x52b,
+    0x60a5b, 0xaad, 0x56a, 0x41b55, 0xba4, 0xb49, 0x21a93, 0xa95, 0x7152d, 0x536,
+    0xaad, 0x515aa, 0x5b2, 0xda5, 0x31d4a, 0xd4a, 0x80a95, 0xa97, 0x556, 0x60ab5,
+    0xad5, 0x6d2, 0x40ea5, 0xea5, 0x64a, 0x30c97, 0xa9b, 0x7155a, 0x56a, 0xb69,
+    0x51752, 0xb52, 0xb25, 0x4164b, 0xa4b, 0x814ab, 0x2ad, 0x56d, 0x60b69, 0xda9,
+    0xd92, 0x41d25, 0xd25, 0xa1a4d, 0xa56, 0x2b6, 0x605b5, 0x6d5, 0xea9, 0x51e92,
+    0xe92, 0xd26, 0x30a56, 0xa57, 0x814d6, 0x35a, 0x6d5, 0x516c9, 0x749, 0x693,
+    0x4152b, 0x52b, 0xa5b, 0x2155a, 0x56a, 0x71b55, 0xba4, 0xb49, 0x51a93, 0xa95,
+    0x52d, 0x40aad, 0xab5, 0x915aa, 0x5d2, 0xda5, 0x61d4a, 0xd4a, 0xc95, 0x4152e,
+    0x556, 0xab5, 0x215b2, 0x6d2, 0x60ea5, 0x725, 0x64b, 0x50c97, 0xcab, 0x55a,
+    0x30ad6, 0xb69, 0xb1752, 0xb52, 0xb25, 0x61a4b, 0xa4b, 0x4ab, 0x5055b, 0x5ad,
+    0xb6a, 0x21b52, 0xd92, 0x71d25, 0xd25, 0xa55, 0x514ad, 0x4b6, 0x5b5, 0x30daa,
+    0xec9, 0x81e92, 0xe92, 0xd26, 0x60a56, 0xa57, 0x556, 0x406d5, 0x755, 0x749,
+    0x30e93, 0x693, 0x7152b, 0x52b, 0xa5b, 0x5155a, 0x56a, 0xb65, 0x4174a, 0xb4a,
+    0x81a95, 0xa95, 0x52d, 0x60aad, 0xab5, 0x5aa, 0x40ba5, 0xda5, 0xd4a, 0x31c95,
+    0xc96, 0x7194e, 0x556, 0xab5, 0x515b2, 0x6d2, 0xea5, 0x40e4a, 0x68b, 0x80c97,
+    0x4ab, 0x55b, 0x60ad6, 0xb6a, 0x752, 0x41725, 0xb45, 0xa8b, 0x2149b
+};
+
+} // namespace
+
+// Compare every month with the published tables, in both directions.
+void IntlCalendarTest::TestChineseMonthsFrom1901To2099() {
+    IcuTestErrorCode status(*this, "TestChineseMonthsFrom1901To2099");
+    std::unique_ptr<Calendar> cal(
+        Calendar::createInstance(TimeZone::createTimeZone("GMT+8"), "zh@calendar=chinese", status));
+    if (status.errIfFailureAndReset()) {
+        return;
+    }
+    UDate noon = -25153. * U_MILLIS_PER_DAY + 4 * U_MILLIS_PER_HOUR;
+    int32_t chineseYear = 1901;
+    for (const int32_t year : CHINESE_YEARS) {
+        const int32_t leapMonth = year >> 16;
+        for (int32_t n = 0; n < (leapMonth > 0 ? 13 : 12); n++) {
+            const int32_t isLeap = leapMonth > 0 && n == leapMonth ? 1 : 0;
+            const int32_t month = leapMonth > 0 && n >= leapMonth ? n - 1 : n;
+            const int32_t length = 29 + (year >> n & 1);
+            for (int32_t date = 1; date <= length; date += length - 1) {
+                const UDate time = noon + (date - 1.) * U_MILLIS_PER_DAY;
+                cal->setTime(time, status);
+                const int32_t y = cal->get(UCAL_EXTENDED_YEAR, status);
+                const int32_t m = cal->get(UCAL_MONTH, status);
+                const int32_t l = cal->get(UCAL_IS_LEAP_MONTH, status);
+                const int32_t d = cal->get(UCAL_DATE, status);
+                cal->clear();
+                cal->set(UCAL_EXTENDED_YEAR, y);
+                cal->set(UCAL_MONTH, month);
+                cal->set(UCAL_IS_LEAP_MONTH, isLeap);
+                cal->set(UCAL_DATE, date);
+                cal->set(UCAL_HOUR_OF_DAY, 12);
+                if (m != month || l != isLeap || d != date || cal->getTime(status) != time) {
+                    errln(UnicodeString("Year ") + chineseYear + " month " + (month + 1) + " leap " + isLeap +
+                          " date " + date + " is month " + (m + 1) + " leap " + l + " date " + d);
+                }
+            }
+            noon += static_cast<double>(length) * U_MILLIS_PER_DAY;
+        }
+        chineseYear++;
+    }
+}
+
 #undef CHECK
 
 #endif /* #if !UCONFIG_NO_FORMATTING */

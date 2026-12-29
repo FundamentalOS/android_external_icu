@@ -66,6 +66,7 @@ public:
     void TestConsistencyJapanese();
     void TestIslamicUmalquraCalendarSlow();
     void TestJapaneseLargeEra();
+    void TestChineseMonthsFrom1901To2099();
 
  protected:
     // Test a Gregorian-Like calendar
